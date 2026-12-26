@@ -16,39 +16,36 @@
   ```text
   DNS 1 33.9 QUE 2 46.0 DNS 3 32.4 QUE 1 45.5 TLS 2 53.6 QUE 5 52.9 DNS 4 31.6 QUE 2 48.3 TLS 4 55.0 QUE 3 46.5 QUE 4 49.3 DNS 5 30.9 DNS 2 33.1 TLS 1 55.6 TLS 3 57.0 TLS 5 53.0 QUE 4 47.0
   ```
-- **Базовые параметры варианта:** $k = 3$, $L = 1.5$, $D = 20$.
-
-### Математическая модель и правила контроля
-
 1. **Производный показатель $Q$ (относительное изменение):**
    $$Q[i] = \frac{X[i] - X[i-k]}{X[i-k]}$$
 
    **Область определения и ограничения:**
-   - $X[i] \in \mathbb{R}$ — конечные числа типа `float`; при `NaN`/`Inf` фиксируется ошибка значения (`ОШИБКА (NaN)`);
-   - $n \in \mathbb{Z},\; 1 \le n \le 100$; шаг $k \in \mathbb{Z},\; 1 \le k < 100$; порог $L \in \mathbb{R},\; L > 0$;
-   - расчёт выполняется при $i \ge k$; для $0 \le i < k$ статус — «нет предыстории», состояние — `НОРМА`;
-   - при $\vert{}X[i-k]\vert{} < 10^{-6}$ (в частности при $X[i-k] = 0$) расчёт останавливается со статусом `ОШИБКА (/0)`, состояние узла — `ОШИБКА`.
+   - $X[i] \in \mathbb{R}$ — конечные числа типа `float`; при `NaN`/`Inf` (входных или результата `ratio`) фиксируется код `RC_BAD_VALUE` (`ОШИБКА (NaN)`);
+   - $n \in \mathbb{Z},\; 1 \le n \le$ `MAX_SAMPLES` (`MAX_SAMPLES = 100`); шаг $k \in \mathbb{Z},\; 1 \le k <$ `MAX_SAMPLES`; порог $L \in \mathbb{R},\; L > 0$;
+   - расчёт выполняется при $i \ge k$; для $0 \le i < k$ код — `RC_NO_HISTORY` (`--- (i < k)`), состояние — `NODE_OK` (`НОРМА`);
+   - при $|X[i-k]| <$ `MIN_DENOM_EPS` (`1e-6f`) фиксируется код `RC_ZERO_BASE` (`ОШИБКА (/0)`), состояние узла — `NODE_FAULT` (`ОШИБКА`).
 
 2. **Правило состояния компонента (превышение порога):**
-   - при ошибке расчёта (`RC_ZERO_BASE` / `RC_BAD_VALUE`) — **«ОШИБКА»**;
-   - при $\vert{}Q[i]\vert{} > L$ — **«ТРЕВОГА»**;
-   - иначе — **«НОРМА»**.
+   - при `rc == RC_NO_HISTORY` — **«НОРМА»** (`NODE_OK`);
+   - при ошибке расчёта (`rc != RC_OK`, в т.ч. `RC_ZERO_BASE` / `RC_BAD_VALUE`) — **«ОШИБКА»** (`NODE_FAULT`);
+   - при $|Q[i]| > L$ — **«ТРЕВОГА»** (`NODE_ALARM`);
+   - иначе — **«НОРМА»** (`NODE_OK`).
+   - *(В счётчик тревог `eval_node_series` и проверку инцидентов также включён статус `NODE_ANOMALY` / «АНОМАЛИЯ».)*
 
-3. **Правило инцидента (хотя бы одна тревога):**
+3. **Правило инцидента (хотя бы одна тревога или аномалия):**
    $$\text{Incident}(t) = (S_{\text{QUE}}[t] \in \{\text{ТРЕВОГА}, \text{АНОМАЛИЯ}\}) \lor (S_{\text{TLS}}[t] \in \{\text{ТРЕВОГА}, \text{АНОМАЛИЯ}\}) \lor (S_{\text{DNS}}[t] \in \{\text{ТРЕВОГА}, \text{АНОМАЛИЯ}\})$$
-   В поле `value` структуры `Incident` сохраняется значение $Q$ проблемного узла с наибольшим модулем на данном шаге.
+   В поле `value` структуры `Incident` сохраняется значение $Q$ проблемного узла с наибольшим модулем на данном шаге (`type = INC_KIND_ANY_ALERT`, `time = i + 1`).
 
 ### Организация данных
 
-- Статические массивы длины `MAX_SAMPLES = 100`: ряды `que[]`, `tls[]`, `dns[]`, показатели `q_que[]`, `q_tls[]`, `q_dns[]`, коды расчёта `rc_*[]`, состояния `st_*[]`.
+- Статические массивы длины `MAX_SAMPLES = 100`: ряды `que[]`, `tls[]`, `dns[]`, показатели `q_que[]`, `q_tls[]`, `q_dns[]`, коды расчёта `rc_que[]`, `rc_tls[]`, `rc_dns[]`, состояния `st_que[]`, `st_tls[]`, `st_dns[]`.
 - Журнал `inc_log[]`:
-  ```c
+- ```c
   typedef struct {
       int time;
       int type;
       float value;
   } Incident;
-  ```
 
 ---
 
@@ -58,20 +55,26 @@
 
 $$X_1 \dots X_n \rightarrow (X[i], X[i-k]) \rightarrow Q \rightarrow \mathrm{EVAL\text{-}STATE} \rightarrow \text{Incident}$$
 
+
 #### Этап 1. Расчёт $Q$
-1. Загрузка пресета (`fill_preset_v30`) или ручной ввод (`read_manual_series`, при некорректной строке ввод текущего отсчёта повторяется).
-2. Проход по каждому ряду (`compute_node_q`): для $i < k$ выставляется `RC_NO_HISTORY`, для $i \ge k$ вызывается `compute_rel_change`.
-3. Подсчёт ошибок деления на ноль и некорректных значений.
+1. Загрузка пресета (`fill_preset_v30`) или ручной ввод (`read_manual_series`, при некорректной строке ввод текущего отсчёта повторяется); на вход алгоритма подаются ряды `que`, `tls`, `dns`, длина `len` и шаг `step_k`.
+2. Внешний цикл по 3 компонентам (`c < 3`, `QUE`, `TLS`, `DNS`) с обнулением `err_cnt = 0, i = 0` и внутренний цикл по `i < len` в `compute_node_q`:
+   - при `i < step_k` записываются `rc_out[i] = RC_NO_HISTORY` и `q_out[i] = 0`;
+   - при `i >= step_k` берутся `curr_val = series[i]` и `prev_val = series[i - step_k]` и вызывается `compute_rel_change`.
+3. Внутри `compute_rel_change` проверяются конечность входных значений (`isfinite(curr_val)` и `isfinite(prev_val)` -> иначе `RC_BAD_VALUE`, `q_out[i] = 0`, `err_cnt++`), условие базы `(prev_val) < 1e-6f` по схеме (в коде `fabsf(prev_val) < MIN_DENOM_EPS` -> `RC_ZERO_BASE`, `q_out[i] = 0`, `err_cnt++`), вычисляется `ratio = (curr_val - prev_val) / prev_val` и проверяется `isfinite(ratio)` (иначе `RC_BAD_VALUE`, `q_out[i] = 0`, счётчик ошибок; при успехе `RC_OK`, `q_out[i] = ratio`).
+4. После прохода по всем компонентам выводятся `q_out[]`, `rc_out[]` (`que`, `tls`, `dns`) и суммарное число ошибок `math_errors`
 
 #### Блок-схема 1: Расчёт показателя $Q$
 
 ![Блок-схема расчёта показателя Q](KT-1_culc.drawio.svg)
 
-*Исходник: [Kursach_KT1_Calc_AlgSchema.drawio](KT-1_culc.drawio.xml) | Растр: [Kursach_KT1_Calc_AlgSchema.png](KT-1_culc.drawio.png)*
+*Исходник: [Kursach_KT1_Calc_V30_code.drawio](Kursach_KT1_Calc_V30_code.drawio) | Растр: [KT-1_culc.drawio.png](KT-1_culc.drawio.png)*
 
 #### Этап 2. Контроль и выявление инцидентов
-1. Оценка статусов каждого узла через `eval_node_series` и `eval_node_state` с учётом порога $L$.
-2. Поиск инцидентов в `detect_incidents` и формирование таблиц отчёта (`show_node_table`, `show_incident_log`).
+1. На вход алгоритма подаются массивы `q_arr[]` и `rc_arr[]` (`QUE`, `TLS`, `DNS`), порог `threshold` ($L = 1.5$) и длина ряда `len`; выполняется инициализация `c = 0`, `alerts_total = 0` и внешний цикл по `c < 3` (`eval_node_series`).
+2. Для каждого отсчёта `i = 0..len-1` вызывается `eval_node_state`: при `rc[i] == RC_NO_HISTORY` выставляется `НОРМА`, при `rc[i] != RC_OK` — `ОШИБКА`, при `(q_val) > threshold` по схеме — `ТРЕВОГА` с `alert_cnt++` (в коде — `fabsf(q_val) > threshold`), а по ветке «Нет» на схеме записывается `АНОМАЛИЯ` (в коде — `NODE_OK` / `НОРМА`, при этом счётчик `alerts_total` и детектор инцидентов учитывают `NODE_ALARM` и `NODE_ANOMALY`).
+3. После завершения цикла по компонентам сбрасываются `i = 0, total = 0` и в `detect_incidents` проверяется условие срабатывания хотя бы одного узла (`QUE`, `TLS` или `DNS` в `ТРЕВОГА` / `АНОМАЛИЯ`); при совпадении вычисляется `peak_q = max |Q|` среди сработавших узлов и в `inc_log[total]` сохраняются `time = i + 1`, `type = INC_KIND_ANY_ALERT`, `value = peak_q`, `total++`.
+4. По завершении выводятся `states[]`, `alerts_total` и журнал `inc_log[]`, а таблицы отчёта формируются через `show_node_table` и `show_incident_log`
 
 #### Блок-схема 2: Контроль и инциденты
 
