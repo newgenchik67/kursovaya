@@ -65,9 +65,9 @@ $$X_1 \dots X_n \rightarrow (X[i], X[i-k]) \rightarrow Q \rightarrow \mathrm{EVA
 
 #### Блок-схема 1: Расчёт показателя $Q$
 
-![Блок-схема расчёта показателя Q](.svg)
+![Блок-схема расчёта показателя Q](KT-1_culc.drawio.svg)
 
-*Исходник: [Kursach_KT1_Calc_AlgSchema.drawio](.drawio) | Растр: [Kursach_KT1_Calc_AlgSchema.png](.png)*
+*Исходник: [Kursach_KT1_Calc_AlgSchema.drawio](KT-1_culc.drawio) | Растр: [Kursach_KT1_Calc_AlgSchema.png](KT-1_culc.drawio.png)*
 
 #### Этап 2. Контроль и выявление инцидентов
 1. Оценка статусов каждого узла через `eval_node_series` и `eval_node_state` с учётом порога $L$.
@@ -75,9 +75,9 @@ $$X_1 \dots X_n \rightarrow (X[i], X[i-k]) \rightarrow Q \rightarrow \mathrm{EVA
 
 #### Блок-схема 2: Контроль и инциденты
 
-![Блок-схема контроля и выявления инцидентов](.svg)
+![Блок-схема контроля и выявления инцидентов](KT-1_incd.drawio.svg)
 
-*Исходник: [Kursach_KT1_Control_AlgSchema.drawio](.drawio) | Растр: [Kursach_KT1_Control_AlgSchema.png](.png)*
+*Исходник: [Kursach_KT1_Control_AlgSchema.drawio](KT-1_incd.drawio) | Растр: [Kursach_KT1_Control_AlgSchema.png](KT-1_incd.drawio.png)*
 
 ---
 
